@@ -7,7 +7,8 @@ export class AppService {
       name: 'lavadero-api',
       version: '0.0.1',
       status: 'ok',
-      description: 'API administrativa base para el panel del lavadero.',
+      source: 'database',
+      description: 'API administrativa conectada a MariaDB para el panel del lavadero.',
       endpoints: [
         'GET /health',
         'GET /api/ping',
@@ -19,14 +20,6 @@ export class AppService {
         'GET /api/services',
         'GET /api/locations',
       ],
-    };
-  }
-
-  getHealth() {
-    return {
-      ok: true,
-      service: 'lavadero-api',
-      timestamp: new Date().toISOString(),
     };
   }
 

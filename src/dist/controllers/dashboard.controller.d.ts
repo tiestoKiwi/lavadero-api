@@ -2,7 +2,7 @@ import { MockStoreService } from '../store/mock-store.service';
 export declare class DashboardController {
     private readonly mockStoreService;
     constructor(mockStoreService: MockStoreService);
-    getDashboard(): {
+    getDashboard(): Promise<{
         summary: {
             reservationsToday: number;
             activeNow: number;
@@ -43,5 +43,5 @@ export declare class DashboardController {
                 color: string;
             }[];
         };
-    };
+    }>;
 }

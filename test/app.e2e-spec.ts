@@ -25,6 +25,7 @@ describe('AppController (e2e)', () => {
           expect.objectContaining({
             name: 'lavadero-api',
             status: 'ok',
+            source: 'database',
           }),
         );
       });
@@ -37,7 +38,7 @@ describe('AppController (e2e)', () => {
       .expect((response) => {
         expect(response.body.summary).toEqual(
           expect.objectContaining({
-            reservationsToday: 6,
+            reservationsToday: 5,
             activeNow: 1,
           }),
         );
@@ -48,15 +49,15 @@ describe('AppController (e2e)', () => {
     return request(app.getHttpServer())
       .post('/api/admin/login')
       .send({
-        email: 'admin@lavadero.com',
-        password: 'Admin123*',
+        email: 'paula.medina@lavaderocentral.test',
+        password: 'devhash_staff_1',
       })
       .expect(201)
       .expect((response) => {
         expect(response.body).toEqual(
           expect.objectContaining({
-            mode: 'mock',
-            token: expect.stringContaining('mock-'),
+            mode: 'database',
+            token: expect.stringContaining('staff-'),
           }),
         );
       });

@@ -3,23 +3,28 @@ export declare class AdminController {
     private readonly mockStoreService;
     constructor(mockStoreService: MockStoreService);
     getDemoAccounts(): {
-        data: {
+        data: Promise<{
             id: string;
             name: string;
             role: string;
             email: string;
             password: string;
-        }[];
-        total: number;
+            location: string | null;
+            company: string | null;
+        }[]>;
+        total: any;
     };
-    login(body: Record<string, unknown>): {
+    login(body: Record<string, unknown>): Promise<{
         mode: string;
         token: string;
+        authMode: string;
         user: {
             id: string;
             name: string;
             role: string;
             email: string;
+            location: string | null;
+            company: string | null;
         };
-    };
+    }>;
 }

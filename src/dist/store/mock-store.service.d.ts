@@ -1,33 +1,39 @@
-import { type Customer, type LocationItem, type Reservation, type ServiceItem } from './mock-data';
 interface ReservationFilters {
     status?: string;
     location?: string;
     search?: string;
 }
 export declare class MockStoreService {
-    private readonly demoAccounts;
-    private readonly reservations;
-    private readonly customers;
-    private readonly services;
-    private readonly locations;
-    getDemoAccounts(): {
+    private readonly pool;
+    getHealth(): Promise<{
+        ok: boolean;
+        db: boolean;
+        service: string;
+        timestamp: string;
+    }>;
+    getDemoAccounts(): Promise<{
         id: string;
         name: string;
         role: string;
         email: string;
         password: string;
-    }[];
-    login(body: Record<string, unknown>): {
+        location: string | null;
+        company: string | null;
+    }[]>;
+    login(body: Record<string, unknown>): Promise<{
         mode: string;
         token: string;
+        authMode: string;
         user: {
             id: string;
             name: string;
             role: string;
             email: string;
+            location: string | null;
+            company: string | null;
         };
-    };
-    getDashboard(): {
+    }>;
+    getDashboard(): Promise<{
         summary: {
             reservationsToday: number;
             activeNow: number;
@@ -68,14 +74,15 @@ export declare class MockStoreService {
                 color: string;
             }[];
         };
-    };
-    getReservationFilters(): {
+    }>;
+    getReservationFilters(): Promise<{
         statusOptions: string[];
         locationOptions: string[];
-    };
-    getReservations(filters: ReservationFilters): {
+    }>;
+    getReservations(filters: ReservationFilters): Promise<{
         data: {
             id: string;
+            dbId: number;
             customer: string;
             vehicle: string;
             plate: string;
@@ -94,66 +101,230 @@ export declare class MockStoreService {
             statusOptions: string[];
             locationOptions: string[];
         };
-    };
-    getReservationById(id: string): Reservation;
-    createReservation(body: Record<string, unknown>): Reservation;
-    updateReservation(id: string, body: Record<string, unknown>): Reservation;
-    deleteReservation(id: string): {
-        deleted: boolean;
-        data: Reservation;
-    };
-    getCustomers(): {
+    }>;
+    getReservationById(id: string): Promise<{
         id: string;
+        dbId: number;
+        customer: string;
+        vehicle: string;
+        plate: string;
+        location: string;
+        channel: string;
+        status: string;
+        time: string;
+        duration: string;
+        ticket: number;
+        payment: string;
+        staff: string;
+        service: string;
+    }>;
+    createReservation(body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        customer: string;
+        vehicle: string;
+        plate: string;
+        location: string;
+        channel: string;
+        status: string;
+        time: string;
+        duration: string;
+        ticket: number;
+        payment: string;
+        staff: string;
+        service: string;
+    }>;
+    updateReservation(id: string, body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        customer: string;
+        vehicle: string;
+        plate: string;
+        location: string;
+        channel: string;
+        status: string;
+        time: string;
+        duration: string;
+        ticket: number;
+        payment: string;
+        staff: string;
+        service: string;
+    }>;
+    deleteReservation(id: string): Promise<{
+        deleted: boolean;
+        data: {
+            id: string;
+            status: string;
+        };
+    }>;
+    getCustomers(): Promise<{
+        id: string;
+        dbId: number;
         name: string;
         segment: string;
         lifetimeValue: number;
         nextReservation: string;
         status: string;
         notes: string;
-    }[];
-    getCustomerById(id: string): Customer;
-    createCustomer(body: Record<string, unknown>): Customer;
-    updateCustomer(id: string, body: Record<string, unknown>): Customer;
-    deleteCustomer(id: string): {
-        deleted: boolean;
-        data: Customer;
-    };
-    getServices(): {
+    }[]>;
+    getCustomerById(id: string): Promise<{
         id: string;
+        dbId: number;
+        name: string;
+        segment: string;
+        lifetimeValue: number;
+        nextReservation: string;
+        status: string;
+        notes: string;
+    }>;
+    createCustomer(body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        segment: string;
+        lifetimeValue: number;
+        nextReservation: string;
+        status: string;
+        notes: string;
+    }>;
+    updateCustomer(id: string, body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        segment: string;
+        lifetimeValue: number;
+        nextReservation: string;
+        status: string;
+        notes: string;
+    }>;
+    deleteCustomer(id: string): Promise<{
+        deleted: boolean;
+        data: {
+            id: string;
+            status: string;
+        };
+    }>;
+    getServices(): Promise<{
+        id: string;
+        dbId: number;
         name: string;
         price: number;
         margin: string;
         duration: string;
-    }[];
-    getServiceById(id: string): ServiceItem;
-    createService(body: Record<string, unknown>): ServiceItem;
-    updateService(id: string, body: Record<string, unknown>): ServiceItem;
-    deleteService(id: string): {
-        deleted: boolean;
-        data: ServiceItem;
-    };
-    getLocations(): {
+        isActive: boolean;
+    }[]>;
+    getServiceById(id: string): Promise<{
         id: string;
+        dbId: number;
+        name: string;
+        price: number;
+        margin: string;
+        duration: string;
+        isActive: boolean;
+    }>;
+    createService(body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        price: number;
+        margin: string;
+        duration: string;
+        isActive: boolean;
+    }>;
+    updateService(id: string, body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        price: number;
+        margin: string;
+        duration: string;
+        isActive: boolean;
+    }>;
+    deleteService(id: string): Promise<{
+        deleted: boolean;
+        data: {
+            id: string;
+            status: string;
+        };
+    }>;
+    getLocations(): Promise<{
+        id: string;
+        dbId: number;
         name: string;
         occupancy: string;
         capacity: string;
         note: string;
-    }[];
-    getLocationById(id: string): LocationItem;
-    createLocation(body: Record<string, unknown>): LocationItem;
-    updateLocation(id: string, body: Record<string, unknown>): LocationItem;
-    deleteLocation(id: string): {
+        city: string;
+    }[]>;
+    getLocationById(id: string): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        occupancy: string;
+        capacity: string;
+        note: string;
+        city: string;
+    }>;
+    createLocation(body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        occupancy: string;
+        capacity: string;
+        note: string;
+        city: string;
+    }>;
+    updateLocation(id: string, body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        occupancy: string;
+        capacity: string;
+        note: string;
+        city: string;
+    }>;
+    deleteLocation(id: string): Promise<{
         deleted: boolean;
-        data: LocationItem;
-    };
-    private normalizeFilter;
-    private cloneItem;
-    private findById;
-    private removeById;
+        data: {
+            id: string;
+            status: string;
+        };
+    }>;
+    private mapReservation;
+    private mapCustomer;
+    private mapService;
+    private mapLocation;
+    private buildWeeklyTrend;
+    private buildAlerts;
+    private resolveCompanyId;
+    private resolveCustomerId;
+    private resolveLocation;
+    private resolveService;
+    private resolveVehicleId;
+    private resolveScheduledStart;
+    private assignStaffIfProvided;
+    private normalizeStatusFilter;
+    private normalizeSource;
+    private normalizePaymentForWrite;
+    private mapSource;
+    private mapStatus;
+    private mapPayment;
+    private formatStaffRole;
+    private formatIdentifier;
+    private parseExternalIdentifier;
+    private formatTime;
+    private formatUpcomingDate;
+    private pickColor;
+    private toTitleCase;
+    private dateKey;
+    private addMinutes;
+    private parseDurationToMinutes;
+    private resolveActiveFlag;
     private readRequiredString;
     private readOptionalString;
+    private readOptionalNullableString;
     private readNumber;
     private readOptionalNumber;
-    private nextIdentifier;
+    private readBooleanAsTinyInt;
 }
 export {};

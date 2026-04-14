@@ -3,22 +3,53 @@ export declare class CustomersController {
     private readonly mockStoreService;
     constructor(mockStoreService: MockStoreService);
     getCustomers(): {
-        data: {
+        data: Promise<{
             id: string;
+            dbId: number;
             name: string;
             segment: string;
             lifetimeValue: number;
             nextReservation: string;
             status: string;
             notes: string;
-        }[];
-        total: number;
+        }[]>;
+        total: any;
     };
-    getCustomer(id: string): import("../store/mock-data").Customer;
-    createCustomer(body: Record<string, unknown>): import("../store/mock-data").Customer;
-    updateCustomer(id: string, body: Record<string, unknown>): import("../store/mock-data").Customer;
-    removeCustomer(id: string): {
+    getCustomer(id: string): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        segment: string;
+        lifetimeValue: number;
+        nextReservation: string;
+        status: string;
+        notes: string;
+    }>;
+    createCustomer(body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        segment: string;
+        lifetimeValue: number;
+        nextReservation: string;
+        status: string;
+        notes: string;
+    }>;
+    updateCustomer(id: string, body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        segment: string;
+        lifetimeValue: number;
+        nextReservation: string;
+        status: string;
+        notes: string;
+    }>;
+    removeCustomer(id: string): Promise<{
         deleted: boolean;
-        data: import("../store/mock-data").Customer;
-    };
+        data: {
+            id: string;
+            status: string;
+        };
+    }>;
 }

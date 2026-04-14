@@ -2,13 +2,14 @@ import { MockStoreService } from '../store/mock-store.service';
 export declare class ReservationsController {
     private readonly mockStoreService;
     constructor(mockStoreService: MockStoreService);
-    getFilters(): {
+    getFilters(): Promise<{
         statusOptions: string[];
         locationOptions: string[];
-    };
-    getReservations(status?: string, location?: string, search?: string): {
+    }>;
+    getReservations(status?: string, location?: string, search?: string): Promise<{
         data: {
             id: string;
+            dbId: number;
             customer: string;
             vehicle: string;
             plate: string;
@@ -27,12 +28,60 @@ export declare class ReservationsController {
             statusOptions: string[];
             locationOptions: string[];
         };
-    };
-    getReservation(id: string): import("../store/mock-data").Reservation;
-    createReservation(body: Record<string, unknown>): import("../store/mock-data").Reservation;
-    updateReservation(id: string, body: Record<string, unknown>): import("../store/mock-data").Reservation;
-    removeReservation(id: string): {
+    }>;
+    getReservation(id: string): Promise<{
+        id: string;
+        dbId: number;
+        customer: string;
+        vehicle: string;
+        plate: string;
+        location: string;
+        channel: string;
+        status: string;
+        time: string;
+        duration: string;
+        ticket: number;
+        payment: string;
+        staff: string;
+        service: string;
+    }>;
+    createReservation(body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        customer: string;
+        vehicle: string;
+        plate: string;
+        location: string;
+        channel: string;
+        status: string;
+        time: string;
+        duration: string;
+        ticket: number;
+        payment: string;
+        staff: string;
+        service: string;
+    }>;
+    updateReservation(id: string, body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        customer: string;
+        vehicle: string;
+        plate: string;
+        location: string;
+        channel: string;
+        status: string;
+        time: string;
+        duration: string;
+        ticket: number;
+        payment: string;
+        staff: string;
+        service: string;
+    }>;
+    removeReservation(id: string): Promise<{
         deleted: boolean;
-        data: import("../store/mock-data").Reservation;
-    };
+        data: {
+            id: string;
+            status: string;
+        };
+    }>;
 }

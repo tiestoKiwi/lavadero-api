@@ -3,20 +3,49 @@ export declare class LocationsController {
     private readonly mockStoreService;
     constructor(mockStoreService: MockStoreService);
     getLocations(): {
-        data: {
+        data: Promise<{
             id: string;
+            dbId: number;
             name: string;
             occupancy: string;
             capacity: string;
             note: string;
-        }[];
-        total: number;
+            city: string;
+        }[]>;
+        total: any;
     };
-    getLocation(id: string): import("../store/mock-data").LocationItem;
-    createLocation(body: Record<string, unknown>): import("../store/mock-data").LocationItem;
-    updateLocation(id: string, body: Record<string, unknown>): import("../store/mock-data").LocationItem;
-    removeLocation(id: string): {
+    getLocation(id: string): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        occupancy: string;
+        capacity: string;
+        note: string;
+        city: string;
+    }>;
+    createLocation(body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        occupancy: string;
+        capacity: string;
+        note: string;
+        city: string;
+    }>;
+    updateLocation(id: string, body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        occupancy: string;
+        capacity: string;
+        note: string;
+        city: string;
+    }>;
+    removeLocation(id: string): Promise<{
         deleted: boolean;
-        data: import("../store/mock-data").LocationItem;
-    };
+        data: {
+            id: string;
+            status: string;
+        };
+    }>;
 }

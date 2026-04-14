@@ -4,23 +4,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
-import {
-  channelMixSeeds,
-  customerSeeds,
-  type Customer,
-  dashboardTrendSeeds,
-  demoAccountSeeds,
-  financeAlerts,
-  locationSeeds,
-  type LocationItem,
-  paymentMixSeeds,
-  reservationSeeds,
-  type Reservation,
-  serviceSeeds,
-  type ServiceItem,
-  statusMixSeeds,
-  weeklyCashTrendSeeds,
-} from './mock-data';
+import mysql, { ResultSetHeader, RowDataPacket } from 'mysql2/promise';
 
 interface ReservationFilters {
   status?: string;
@@ -28,307 +12,1624 @@ interface ReservationFilters {
   search?: string;
 }
 
+interface ReservationRow extends RowDataPacket {
+  id: number;
+  customer_name: string;
+  vehicle_name: string | null;
+  plate_number: string | null;
+  location_name: string;
+  source: string;
+  status: string;
+  scheduled_start: string | Date;
+  total_amount: number;
+  payment_status: string | null;
+  staff_names: string | null;
+  service_names: string | null;
+  duration_minutes: number | null;
+}
+
 @Injectable()
 export class MockStoreService {
-  private readonly demoAccounts = demoAccountSeeds.map((item) => ({ ...item }));
-  private readonly reservations: Reservation[] = reservationSeeds.map((item) => ({ ...item }));
-  private readonly customers: Customer[] = customerSeeds.map((item) => ({ ...item }));
-  private readonly services: ServiceItem[] = serviceSeeds.map((item) => ({ ...item }));
-  private readonly locations: LocationItem[] = locationSeeds.map((item) => ({ ...item }));
+  private readonly pool = mysql.createPool({
+    host: process.env.DB_HOST || '127.0.0.1',
+    port: Number(process.env.DB_PORT || 3306),
+    user: process.env.DB_USER || 'lavadero',
+    password: process.env.DB_PASSWORD || process.env.DB_PASS || 'lavadero_strong_123',
+    database: process.env.DB_NAME || 'lavadero',
+    waitForConnections: true,
+    connectionLimit: 10,
+  });
 
-  getDemoAccounts() {
-    return this.demoAccounts.map((account) => ({ ...account }));
+  async getHealth() {
+    const [rows] = await this.pool.query<RowDataPacket[]>('SELECT 1 AS ok');
+
+    return {
+      ok: true,
+      db: rows[0]?.ok === 1,
+      service: 'lavadero-api',
+      timestamp: new Date().toISOString(),
+    };
   }
 
-  login(body: Record<string, unknown>) {
+  async getDemoAccounts() {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT
+          su.id,
+          su.full_name,
+          su.email,
+          su.role,
+          su.password_hash,
+          l.name AS location_name,
+          c.name AS company_name
+        FROM staff_users su
+        LEFT JOIN locations l ON l.id = su.location_id
+        LEFT JOIN companies c ON c.id = su.company_id
+        WHERE su.is_active = 1
+        ORDER BY su.id
+      `,
+    );
+
+    return rows.map((row) => ({
+      id: this.formatIdentifier('USR', row.id, 3),
+      name: String(row.full_name),
+      role: this.formatStaffRole(String(row.role)),
+      email: String(row.email),
+      password: String(row.password_hash),
+      location: row.location_name ? String(row.location_name) : null,
+      company: row.company_name ? String(row.company_name) : null,
+    }));
+  }
+
+  async login(body: Record<string, unknown>) {
     const email = this.readRequiredString(body.email, 'email');
     const password = this.readRequiredString(body.password, 'password');
 
-    const match = this.demoAccounts.find(
-      (account) =>
-        account.email.toLowerCase() === email.trim().toLowerCase() &&
-        account.password === password,
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `
+        SELECT
+          su.id,
+          su.full_name,
+          su.email,
+          su.role,
+          su.password_hash,
+          l.name AS location_name,
+          c.name AS company_name
+        FROM staff_users su
+        LEFT JOIN locations l ON l.id = su.location_id
+        LEFT JOIN companies c ON c.id = su.company_id
+        WHERE LOWER(su.email) = LOWER(?)
+          AND su.is_active = 1
+        LIMIT 1
+      `,
+      [email],
     );
 
-    if (!match) {
-      throw new UnauthorizedException('Credenciales invalidas para el entorno mock.');
+    const user = rows[0];
+
+    if (!user || String(user.password_hash) !== password) {
+      throw new UnauthorizedException(
+        'Credenciales invalidas. En este entorno de desarrollo la clave corresponde al password_hash almacenado.',
+      );
     }
 
     return {
-      mode: 'mock',
-      token: `mock-${match.id.toLowerCase()}`,
+      mode: 'database',
+      token: `staff-${user.id}`,
+      authMode: 'dev-password-hash',
       user: {
-        id: match.id,
-        name: match.name,
-        role: match.role,
-        email: match.email,
+        id: this.formatIdentifier('USR', user.id, 3),
+        name: String(user.full_name),
+        role: this.formatStaffRole(String(user.role)),
+        email: String(user.email),
+        location: user.location_name ? String(user.location_name) : null,
+        company: user.company_name ? String(user.company_name) : null,
       },
     };
   }
 
-  getDashboard() {
-    const completed = this.reservations.filter((item) => item.status === 'completada').length;
-    const active = this.reservations.filter((item) => item.status === 'en proceso').length;
-    const pendingPayments = this.reservations.filter((item) => item.payment === 'Pendiente').length;
-    const pendingCollection = this.reservations.reduce((sum, item) => {
-      return item.payment === 'Pendiente' || item.payment === 'Facturar' ? sum + item.ticket : sum;
-    }, 0);
-    const revenueToday = this.reservations.reduce((sum, item) => {
-      return item.status === 'no show' ? sum : sum + item.ticket;
-    }, 0);
-    const noShows = this.reservations.filter((item) => item.status === 'no show').length;
+  async getDashboard() {
+    const [summaryRows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT
+          COUNT(*) AS reservations_today,
+          SUM(CASE WHEN b.status = 'in_progress' THEN 1 ELSE 0 END) AS active_now,
+          SUM(CASE WHEN b.status = 'completed' THEN 1 ELSE 0 END) AS completed_today,
+          SUM(CASE WHEN COALESCE(pay.latest_status, 'pending') IN ('pending', 'authorized') THEN 1 ELSE 0 END) AS pending_payments,
+          COALESCE(SUM(CASE WHEN COALESCE(pay.latest_status, 'pending') IN ('pending', 'authorized') THEN b.total_amount ELSE 0 END), 0) AS pending_collection,
+          COALESCE(SUM(CASE WHEN b.status <> 'no_show' THEN b.total_amount ELSE 0 END), 0) AS revenue_today,
+          SUM(CASE WHEN b.status = 'no_show' THEN 1 ELSE 0 END) AS no_shows
+        FROM bookings b
+        LEFT JOIN (
+          SELECT
+            p.booking_id,
+            SUBSTRING_INDEX(
+              GROUP_CONCAT(p.status ORDER BY COALESCE(p.paid_at, p.created_at) DESC, p.id DESC),
+              ',',
+              1
+            ) AS latest_status
+          FROM payments p
+          GROUP BY p.booking_id
+        ) pay ON pay.booking_id = b.id
+        WHERE DATE(b.scheduled_start) = CURDATE()
+      `,
+    );
+
+    const summary = summaryRows[0];
+    const reservationsToday = Number(summary?.reservations_today || 0);
+    const activeNow = Number(summary?.active_now || 0);
+    const completedToday = Number(summary?.completed_today || 0);
+    const pendingPayments = Number(summary?.pending_payments || 0);
+    const pendingCollection = Number(summary?.pending_collection || 0);
+    const revenueToday = Number(summary?.revenue_today || 0);
+    const noShows = Number(summary?.no_shows || 0);
+    const completedOrActive = Math.max(reservationsToday - noShows, 1);
+
+    const [hourRows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT
+          HOUR(b.scheduled_start) AS hour_slot,
+          COALESCE(SUM(CASE WHEN b.status <> 'no_show' THEN b.total_amount ELSE 0 END), 0) AS total_amount
+        FROM bookings b
+        WHERE DATE(b.scheduled_start) = CURDATE()
+        GROUP BY HOUR(b.scheduled_start)
+        ORDER BY hour_slot
+      `,
+    );
+
+    let cumulativeTotal = 0;
+    const dashboardTrend = hourRows.map((row) => {
+      cumulativeTotal += Number(row.total_amount || 0);
+      return {
+        label: `${String(row.hour_slot).padStart(2, '0')}:00`,
+        value: cumulativeTotal,
+      };
+    });
+
+    const [weekRows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT
+          DATE(b.scheduled_start) AS day_key,
+          COALESCE(SUM(CASE WHEN b.status <> 'no_show' THEN b.total_amount ELSE 0 END), 0) AS total_amount
+        FROM bookings b
+        WHERE DATE(b.scheduled_start) BETWEEN DATE_SUB(CURDATE(), INTERVAL 6 DAY) AND CURDATE()
+        GROUP BY DATE(b.scheduled_start)
+        ORDER BY day_key
+      `,
+    );
+
+    const [channelRows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT b.source, COUNT(*) AS total
+        FROM bookings b
+        WHERE DATE(b.scheduled_start) = CURDATE()
+        GROUP BY b.source
+        ORDER BY total DESC, b.source ASC
+      `,
+    );
+
+    const [statusRows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT b.status, COUNT(*) AS total
+        FROM bookings b
+        WHERE DATE(b.scheduled_start) = CURDATE()
+        GROUP BY b.status
+        ORDER BY total DESC, b.status ASC
+      `,
+    );
+
+    const [paymentRows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT COALESCE(pay.latest_status, 'Sin pago') AS payment_status, COUNT(*) AS total
+        FROM bookings b
+        LEFT JOIN (
+          SELECT
+            p.booking_id,
+            SUBSTRING_INDEX(
+              GROUP_CONCAT(p.status ORDER BY COALESCE(p.paid_at, p.created_at) DESC, p.id DESC),
+              ',',
+              1
+            ) AS latest_status
+          FROM payments p
+          GROUP BY p.booking_id
+        ) pay ON pay.booking_id = b.id
+        WHERE DATE(b.scheduled_start) = CURDATE()
+        GROUP BY COALESCE(pay.latest_status, 'Sin pago')
+        ORDER BY total DESC, payment_status ASC
+      `,
+    );
 
     return {
       summary: {
-        reservationsToday: this.reservations.length,
-        activeNow: active,
-        completedToday: completed,
+        reservationsToday,
+        activeNow,
+        completedToday,
         pendingPayments,
         pendingCollection,
         revenueToday,
-        avgTicket: Math.round(revenueToday / Math.max(this.reservations.length - noShows, 1)),
-        noShowRate: `${Math.round((noShows / Math.max(this.reservations.length, 1)) * 100)}%`,
+        avgTicket: Math.round(revenueToday / completedOrActive),
+        noShowRate: `${Math.round((noShows / Math.max(reservationsToday, 1)) * 100)}%`,
       },
       sidebarStats: [
-        { label: 'Reservas', value: String(this.reservations.length) },
+        { label: 'Reservas', value: String(reservationsToday) },
         { label: 'Cobros', value: String(pendingPayments) },
-        { label: 'Sedes', value: String(this.locations.length) },
-        { label: 'Clientes', value: String(this.customers.length) },
+        { label: 'Sedes', value: String((await this.getLocations()).length) },
+        { label: 'Clientes', value: String((await this.getCustomers()).length) },
       ],
-      alerts: [...financeAlerts],
+      alerts: this.buildAlerts({ pendingPayments, activeNow, completedToday, noShows }),
       charts: {
-        dashboardTrend: dashboardTrendSeeds.map((item) => ({ ...item })),
-        weeklyCashTrend: weeklyCashTrendSeeds.map((item) => ({ ...item })),
-        channelMix: channelMixSeeds.map((item) => ({ ...item })),
-        statusMix: statusMixSeeds.map((item) => ({ ...item })),
-        paymentMix: paymentMixSeeds.map((item) => ({ ...item })),
+        dashboardTrend,
+        weeklyCashTrend: this.buildWeeklyTrend(weekRows),
+        channelMix: channelRows.map((row) => ({
+          label: this.mapSource(String(row.source)),
+          value: Number(row.total || 0),
+          color: this.pickColor(this.mapSource(String(row.source))),
+        })),
+        statusMix: statusRows.map((row) => ({
+          label: this.toTitleCase(this.mapStatus(String(row.status))),
+          value: Number(row.total || 0),
+          color: this.pickColor(this.mapStatus(String(row.status))),
+        })),
+        paymentMix: paymentRows.map((row) => ({
+          label: this.mapPayment(String(row.payment_status)),
+          value: Number(row.total || 0),
+          color: this.pickColor(this.mapPayment(String(row.payment_status))),
+        })),
       },
     };
   }
 
-  getReservationFilters() {
-    return {
-      statusOptions: ['todas', ...new Set(this.reservations.map((item) => item.status))],
-      locationOptions: ['todas', ...new Set(this.reservations.map((item) => item.location))],
-    };
-  }
-
-  getReservations(filters: ReservationFilters) {
-    const normalizedSearch = filters.search?.trim().toLowerCase() ?? '';
-    const status = this.normalizeFilter(filters.status);
-    const location = this.normalizeFilter(filters.location);
-
-    const data = this.reservations
-      .filter((item) => {
-        const matchesStatus = !status || item.status === status;
-        const matchesLocation = !location || item.location === location;
-        const haystack = `${item.customer} ${item.vehicle} ${item.plate} ${item.id}`.toLowerCase();
-        const matchesSearch = normalizedSearch === '' || haystack.includes(normalizedSearch);
-        return matchesStatus && matchesLocation && matchesSearch;
-      })
-      .map((item) => ({ ...item }));
+  async getReservationFilters() {
+    const [statusRows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT DISTINCT status FROM bookings ORDER BY status',
+    );
+    const [locationRows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT DISTINCT name FROM locations WHERE is_active = 1 ORDER BY name',
+    );
 
     return {
-      data,
-      total: data.length,
-      filters: this.getReservationFilters(),
+      statusOptions: ['todas', ...statusRows.map((row) => this.mapStatus(String(row.status)))],
+      locationOptions: ['todas', ...locationRows.map((row) => String(row.name))],
     };
   }
 
-  getReservationById(id: string) {
-    return this.cloneItem(this.findById(this.reservations, id, 'Reserva'));
-  }
+  async getReservations(filters: ReservationFilters) {
+    const params: unknown[] = [];
+    const conditions: string[] = [];
+    const normalizedStatus = this.normalizeStatusFilter(filters.status);
 
-  createReservation(body: Record<string, unknown>) {
-    const reservation: Reservation = {
-      id: this.nextIdentifier('RES', this.reservations.map((item) => item.id), 2401),
-      customer: this.readRequiredString(body.customer, 'customer'),
-      vehicle: this.readRequiredString(body.vehicle, 'vehicle'),
-      plate: this.readRequiredString(body.plate, 'plate').toUpperCase(),
-      location: this.readRequiredString(body.location, 'location'),
-      channel: this.readOptionalString(body.channel, 'Web admin'),
-      status: this.readOptionalString(body.status, 'pendiente'),
-      time: this.readOptionalString(body.time, '08:00'),
-      duration: this.readOptionalString(body.duration, '45 min'),
-      ticket: this.readNumber(body.ticket, 'ticket'),
-      payment: this.readOptionalString(body.payment, 'Pendiente'),
-      staff: this.readOptionalString(body.staff, 'Por asignar'),
-      service: this.readRequiredString(body.service, 'service'),
+    if (normalizedStatus) {
+      conditions.push('b.status = ?');
+      params.push(normalizedStatus);
+    }
+
+    if (filters.location && filters.location !== 'todas') {
+      conditions.push('l.name = ?');
+      params.push(filters.location);
+    }
+
+    if (filters.search?.trim()) {
+      conditions.push(
+        '(LOWER(c.full_name) LIKE ? OR LOWER(COALESCE(cv.plate_number, \'\')) LIKE ? OR CAST(b.id AS CHAR) LIKE ?)',
+      );
+      const searchValue = `%${filters.search.trim().toLowerCase()}%`;
+      params.push(searchValue, searchValue, `%${filters.search.trim()}%`);
+    }
+
+    const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    const [rows] = await this.pool.execute<ReservationRow[]>(
+      `
+        SELECT
+          b.id,
+          c.full_name AS customer_name,
+          CONCAT_WS(' ', cv.brand, cv.model) AS vehicle_name,
+          cv.plate_number,
+          l.name AS location_name,
+          b.source,
+          b.status,
+          b.scheduled_start,
+          b.total_amount,
+          pay.latest_status AS payment_status,
+          staff.staff_names,
+          items.service_names,
+          COALESCE(
+            TIMESTAMPDIFF(MINUTE, b.scheduled_start, b.scheduled_end),
+            items.total_duration,
+            0
+          ) AS duration_minutes
+        FROM bookings b
+        INNER JOIN customers c ON c.id = b.customer_id
+        INNER JOIN locations l ON l.id = b.location_id
+        LEFT JOIN customer_vehicles cv ON cv.id = b.vehicle_id
+        LEFT JOIN (
+          SELECT
+            bi.booking_id,
+            GROUP_CONCAT(bi.name ORDER BY bi.id SEPARATOR ' + ') AS service_names,
+            SUM(bi.duration_minutes * bi.quantity) AS total_duration
+          FROM booking_items bi
+          GROUP BY bi.booking_id
+        ) items ON items.booking_id = b.id
+        LEFT JOIN (
+          SELECT
+            p.booking_id,
+            SUBSTRING_INDEX(
+              GROUP_CONCAT(p.status ORDER BY COALESCE(p.paid_at, p.created_at) DESC, p.id DESC),
+              ',',
+              1
+            ) AS latest_status
+          FROM payments p
+          GROUP BY p.booking_id
+        ) pay ON pay.booking_id = b.id
+        LEFT JOIN (
+          SELECT
+            bs.booking_id,
+            GROUP_CONCAT(su.full_name ORDER BY bs.id SEPARATOR ', ') AS staff_names
+          FROM booking_staff bs
+          INNER JOIN staff_users su ON su.id = bs.staff_id
+          GROUP BY bs.booking_id
+        ) staff ON staff.booking_id = b.id
+        ${whereClause}
+        ORDER BY b.scheduled_start DESC, b.id DESC
+      `,
+      params,
+    );
+
+    return {
+      data: rows.map((row) => this.mapReservation(row)),
+      total: rows.length,
+      filters: await this.getReservationFilters(),
     };
-
-    this.reservations.unshift(reservation);
-    return this.cloneItem(reservation);
   }
 
-  updateReservation(id: string, body: Record<string, unknown>) {
-    const reservation = this.findById(this.reservations, id, 'Reserva');
+  async getReservationById(id: string) {
+    const bookingId = this.parseExternalIdentifier(id);
+    const [rows] = await this.pool.execute<ReservationRow[]>(
+      `
+        SELECT
+          b.id,
+          c.full_name AS customer_name,
+          CONCAT_WS(' ', cv.brand, cv.model) AS vehicle_name,
+          cv.plate_number,
+          l.name AS location_name,
+          b.source,
+          b.status,
+          b.scheduled_start,
+          b.total_amount,
+          pay.latest_status AS payment_status,
+          staff.staff_names,
+          items.service_names,
+          COALESCE(
+            TIMESTAMPDIFF(MINUTE, b.scheduled_start, b.scheduled_end),
+            items.total_duration,
+            0
+          ) AS duration_minutes
+        FROM bookings b
+        INNER JOIN customers c ON c.id = b.customer_id
+        INNER JOIN locations l ON l.id = b.location_id
+        LEFT JOIN customer_vehicles cv ON cv.id = b.vehicle_id
+        LEFT JOIN (
+          SELECT
+            bi.booking_id,
+            GROUP_CONCAT(bi.name ORDER BY bi.id SEPARATOR ' + ') AS service_names,
+            SUM(bi.duration_minutes * bi.quantity) AS total_duration
+          FROM booking_items bi
+          GROUP BY bi.booking_id
+        ) items ON items.booking_id = b.id
+        LEFT JOIN (
+          SELECT
+            p.booking_id,
+            SUBSTRING_INDEX(
+              GROUP_CONCAT(p.status ORDER BY COALESCE(p.paid_at, p.created_at) DESC, p.id DESC),
+              ',',
+              1
+            ) AS latest_status
+          FROM payments p
+          GROUP BY p.booking_id
+        ) pay ON pay.booking_id = b.id
+        LEFT JOIN (
+          SELECT
+            bs.booking_id,
+            GROUP_CONCAT(su.full_name ORDER BY bs.id SEPARATOR ', ') AS staff_names
+          FROM booking_staff bs
+          INNER JOIN staff_users su ON su.id = bs.staff_id
+          GROUP BY bs.booking_id
+        ) staff ON staff.booking_id = b.id
+        WHERE b.id = ?
+        LIMIT 1
+      `,
+      [bookingId],
+    );
 
-    reservation.customer = this.readOptionalString(body.customer, reservation.customer);
-    reservation.vehicle = this.readOptionalString(body.vehicle, reservation.vehicle);
-    reservation.plate = this.readOptionalString(body.plate, reservation.plate).toUpperCase();
-    reservation.location = this.readOptionalString(body.location, reservation.location);
-    reservation.channel = this.readOptionalString(body.channel, reservation.channel);
-    reservation.status = this.readOptionalString(body.status, reservation.status);
-    reservation.time = this.readOptionalString(body.time, reservation.time);
-    reservation.duration = this.readOptionalString(body.duration, reservation.duration);
-    reservation.ticket = this.readOptionalNumber(body.ticket, reservation.ticket);
-    reservation.payment = this.readOptionalString(body.payment, reservation.payment);
-    reservation.staff = this.readOptionalString(body.staff, reservation.staff);
-    reservation.service = this.readOptionalString(body.service, reservation.service);
+    const reservation = rows[0];
 
-    return this.cloneItem(reservation);
+    if (!reservation) {
+      throw new NotFoundException(`Reserva ${id} no existe.`);
+    }
+
+    return this.mapReservation(reservation);
   }
 
-  deleteReservation(id: string) {
-    return this.removeById(this.reservations, id, 'Reserva');
+  async createReservation(body: Record<string, unknown>) {
+    const customerId = await this.resolveCustomerId(body);
+    const location = await this.resolveLocation(body);
+    const service = await this.resolveService(body);
+    const vehicleId = await this.resolveVehicleId(body, customerId);
+    const scheduledStart = this.resolveScheduledStart(body);
+    const durationMinutes =
+      this.readOptionalNumber(body.durationMinutes, Number(service.duration_minutes || 45)) ||
+      Number(service.duration_minutes || 45);
+    const totalAmount = this.readOptionalNumber(body.ticket, Number(service.base_price || 0));
+    const scheduledEnd = this.addMinutes(scheduledStart, durationMinutes);
+    const status = this.normalizeStatusFilter(this.readOptionalString(body.status, 'pendiente'));
+    const source = this.normalizeSource(this.readOptionalString(body.channel, 'Web admin'));
+    const companyId = Number(location.company_id);
+
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `
+        INSERT INTO bookings (
+          company_id,
+          location_id,
+          customer_id,
+          vehicle_id,
+          status,
+          scheduled_start,
+          scheduled_end,
+          total_amount,
+          currency,
+          source,
+          notes,
+          customer_notes
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'COP', ?, ?, ?)
+      `,
+      [
+        companyId,
+        Number(location.id),
+        customerId,
+        vehicleId,
+        status,
+        scheduledStart,
+        scheduledEnd,
+        totalAmount,
+        source,
+        this.readOptionalString(body.notes, ''),
+        this.readOptionalString(body.customerNotes, ''),
+      ],
+    );
+
+    await this.pool.execute(
+      `
+        INSERT INTO booking_items (
+          booking_id,
+          item_type,
+          service_id,
+          name,
+          quantity,
+          unit_price,
+          line_total,
+          duration_minutes
+        )
+        VALUES (?, 'service', ?, ?, 1, ?, ?, ?)
+      `,
+      [
+        result.insertId,
+        Number(service.id),
+        String(service.name),
+        totalAmount,
+        totalAmount,
+        durationMinutes,
+      ],
+    );
+
+    const paymentStatus = this.normalizePaymentForWrite(this.readOptionalString(body.payment, ''));
+
+    if (paymentStatus) {
+      await this.pool.execute(
+        `
+          INSERT INTO payments (
+            booking_id,
+            amount,
+            currency,
+            payment_method,
+            status,
+            created_at
+          )
+          VALUES (?, ?, 'COP', 'cash', ?, NOW())
+        `,
+        [result.insertId, totalAmount, paymentStatus],
+      );
+    }
+
+    await this.assignStaffIfProvided(result.insertId, body.staff);
+
+    return this.getReservationById(String(result.insertId));
   }
 
-  getCustomers() {
-    return this.customers.map((item) => ({ ...item }));
+  async updateReservation(id: string, body: Record<string, unknown>) {
+    const bookingId = this.parseExternalIdentifier(id);
+    const updateParts: string[] = [];
+    const params: unknown[] = [];
+
+    if (body.status !== undefined) {
+      updateParts.push('status = ?');
+      params.push(this.normalizeStatusFilter(this.readOptionalString(body.status, 'pendiente')));
+    }
+
+    if (body.locationId !== undefined || body.location !== undefined) {
+      const location = await this.resolveLocation(body);
+      updateParts.push('location_id = ?');
+      params.push(Number(location.id));
+    }
+
+    if (body.customerId !== undefined || body.customer !== undefined) {
+      updateParts.push('customer_id = ?');
+      params.push(await this.resolveCustomerId(body));
+    }
+
+    if (body.time !== undefined || body.scheduledStart !== undefined) {
+      updateParts.push('scheduled_start = ?');
+      params.push(this.resolveScheduledStart(body));
+    }
+
+    if (body.ticket !== undefined) {
+      updateParts.push('total_amount = ?');
+      params.push(this.readOptionalNumber(body.ticket, 0));
+    }
+
+    if (body.notes !== undefined) {
+      updateParts.push('notes = ?');
+      params.push(this.readOptionalString(body.notes, ''));
+    }
+
+    if (updateParts.length > 0) {
+      params.push(bookingId);
+      await this.pool.execute(
+        `UPDATE bookings SET ${updateParts.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+        params,
+      );
+    }
+
+    if (body.payment !== undefined) {
+      const [bookingRows] = await this.pool.execute<RowDataPacket[]>(
+        'SELECT total_amount FROM bookings WHERE id = ? LIMIT 1',
+        [bookingId],
+      );
+      const booking = bookingRows[0];
+
+      if (!booking) {
+        throw new NotFoundException(`Reserva ${id} no existe.`);
+      }
+
+      const paymentStatus = this.normalizePaymentForWrite(this.readOptionalString(body.payment, ''));
+      if (paymentStatus) {
+        await this.pool.execute(
+          `
+            INSERT INTO payments (
+              booking_id,
+              amount,
+              currency,
+              payment_method,
+              status,
+              created_at
+            )
+            VALUES (?, ?, 'COP', 'cash', ?, NOW())
+          `,
+          [bookingId, Number(booking.total_amount || 0), paymentStatus],
+        );
+      }
+    }
+
+    if (body.staff !== undefined) {
+      await this.assignStaffIfProvided(bookingId, body.staff, true);
+    }
+
+    return this.getReservationById(String(bookingId));
   }
 
-  getCustomerById(id: string) {
-    return this.cloneItem(this.findById(this.customers, id, 'Cliente'));
-  }
+  async deleteReservation(id: string) {
+    const bookingId = this.parseExternalIdentifier(id);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `
+        UPDATE bookings
+        SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `,
+      [bookingId],
+    );
 
-  createCustomer(body: Record<string, unknown>) {
-    const customer: Customer = {
-      id: this.nextIdentifier('CLI', this.customers.map((item) => item.id), 1, 3),
-      name: this.readRequiredString(body.name, 'name'),
-      segment: this.readOptionalString(body.segment, 'Recurrente'),
-      lifetimeValue: this.readNumber(body.lifetimeValue, 'lifetimeValue'),
-      nextReservation: this.readOptionalString(body.nextReservation, 'Sin agendar'),
-      status: this.readOptionalString(body.status, 'activa'),
-      notes: this.readOptionalString(body.notes, ''),
+    if (result.affectedRows === 0) {
+      throw new NotFoundException(`Reserva ${id} no existe.`);
+    }
+
+    return {
+      deleted: true,
+      data: {
+        id: this.formatIdentifier('RES', bookingId),
+        status: 'cancelada',
+      },
     };
-
-    this.customers.unshift(customer);
-    return this.cloneItem(customer);
   }
 
-  updateCustomer(id: string, body: Record<string, unknown>) {
-    const customer = this.findById(this.customers, id, 'Cliente');
+  async getCustomers() {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT
+          c.id,
+          c.full_name,
+          c.email,
+          c.phone,
+          c.is_active,
+          COUNT(b.id) AS booking_count,
+          COALESCE(SUM(CASE WHEN b.status <> 'no_show' THEN b.total_amount ELSE 0 END), 0) AS lifetime_value,
+          MIN(
+            CASE
+              WHEN b.scheduled_start >= NOW() AND b.status IN ('pending', 'confirmed', 'in_progress')
+              THEN b.scheduled_start
+              ELSE NULL
+            END
+          ) AS next_reservation,
+          SUM(CASE WHEN b.status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
+          SUM(CASE WHEN b.status = 'no_show' THEN 1 ELSE 0 END) AS no_show_count
+        FROM customers c
+        LEFT JOIN bookings b ON b.customer_id = c.id
+        GROUP BY c.id, c.full_name, c.email, c.phone, c.is_active
+        ORDER BY c.id
+      `,
+    );
 
-    customer.name = this.readOptionalString(body.name, customer.name);
-    customer.segment = this.readOptionalString(body.segment, customer.segment);
-    customer.lifetimeValue = this.readOptionalNumber(body.lifetimeValue, customer.lifetimeValue);
-    customer.nextReservation = this.readOptionalString(body.nextReservation, customer.nextReservation);
-    customer.status = this.readOptionalString(body.status, customer.status);
-    customer.notes = this.readOptionalString(body.notes, customer.notes);
-
-    return this.cloneItem(customer);
+    return rows.map((row) => this.mapCustomer(row));
   }
 
-  deleteCustomer(id: string) {
-    return this.removeById(this.customers, id, 'Cliente');
+  async getCustomerById(id: string) {
+    const customerId = this.parseExternalIdentifier(id);
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `
+        SELECT
+          c.id,
+          c.full_name,
+          c.email,
+          c.phone,
+          c.is_active,
+          COUNT(b.id) AS booking_count,
+          COALESCE(SUM(CASE WHEN b.status <> 'no_show' THEN b.total_amount ELSE 0 END), 0) AS lifetime_value,
+          MIN(
+            CASE
+              WHEN b.scheduled_start >= NOW() AND b.status IN ('pending', 'confirmed', 'in_progress')
+              THEN b.scheduled_start
+              ELSE NULL
+            END
+          ) AS next_reservation,
+          SUM(CASE WHEN b.status = 'completed' THEN 1 ELSE 0 END) AS completed_count,
+          SUM(CASE WHEN b.status = 'no_show' THEN 1 ELSE 0 END) AS no_show_count
+        FROM customers c
+        LEFT JOIN bookings b ON b.customer_id = c.id
+        WHERE c.id = ?
+        GROUP BY c.id, c.full_name, c.email, c.phone, c.is_active
+        LIMIT 1
+      `,
+      [customerId],
+    );
+
+    const customer = rows[0];
+    if (!customer) {
+      throw new NotFoundException(`Cliente ${id} no existe.`);
+    }
+
+    return this.mapCustomer(customer);
   }
 
-  getServices() {
-    return this.services.map((item) => ({ ...item }));
+  async createCustomer(body: Record<string, unknown>) {
+    const companyId = await this.resolveCompanyId(body.companyId);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `
+        INSERT INTO customers (
+          company_id,
+          full_name,
+          email,
+          phone,
+          preferred_lang,
+          is_active
+        )
+        VALUES (?, ?, ?, ?, ?, ?)
+      `,
+      [
+        companyId,
+        this.readRequiredString(body.name ?? body.fullName, 'name'),
+        this.readOptionalNullableString(body.email),
+        this.readOptionalNullableString(body.phone),
+        this.readOptionalString(body.preferredLang, 'es'),
+        this.readBooleanAsTinyInt(body.isActive, 1),
+      ],
+    );
+
+    return this.getCustomerById(String(result.insertId));
   }
 
-  getServiceById(id: string) {
-    return this.cloneItem(this.findById(this.services, id, 'Servicio'));
+  async updateCustomer(id: string, body: Record<string, unknown>) {
+    const customerId = this.parseExternalIdentifier(id);
+    const updateParts: string[] = [];
+    const params: unknown[] = [];
+
+    if (body.name !== undefined || body.fullName !== undefined) {
+      updateParts.push('full_name = ?');
+      params.push(this.readRequiredString(body.name ?? body.fullName, 'name'));
+    }
+    if (body.email !== undefined) {
+      updateParts.push('email = ?');
+      params.push(this.readOptionalNullableString(body.email));
+    }
+    if (body.phone !== undefined) {
+      updateParts.push('phone = ?');
+      params.push(this.readOptionalNullableString(body.phone));
+    }
+    if (body.preferredLang !== undefined) {
+      updateParts.push('preferred_lang = ?');
+      params.push(this.readOptionalString(body.preferredLang, 'es'));
+    }
+    if (body.isActive !== undefined || body.status !== undefined) {
+      updateParts.push('is_active = ?');
+      params.push(this.resolveActiveFlag(body));
+    }
+
+    if (updateParts.length === 0) {
+      return this.getCustomerById(String(customerId));
+    }
+
+    params.push(customerId);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `UPDATE customers SET ${updateParts.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      params,
+    );
+
+    if (result.affectedRows === 0) {
+      throw new NotFoundException(`Cliente ${id} no existe.`);
+    }
+
+    return this.getCustomerById(String(customerId));
   }
 
-  createService(body: Record<string, unknown>) {
-    const service: ServiceItem = {
-      id: this.nextIdentifier('SER', this.services.map((item) => item.id), 1, 3),
-      name: this.readRequiredString(body.name, 'name'),
-      price: this.readNumber(body.price, 'price'),
-      margin: this.readOptionalString(body.margin, '0%'),
-      duration: this.readOptionalString(body.duration, '30 min'),
+  async deleteCustomer(id: string) {
+    const customerId = this.parseExternalIdentifier(id);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `
+        UPDATE customers
+        SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `,
+      [customerId],
+    );
+
+    if (result.affectedRows === 0) {
+      throw new NotFoundException(`Cliente ${id} no existe.`);
+    }
+
+    return {
+      deleted: true,
+      data: {
+        id: this.formatIdentifier('CLI', customerId, 3),
+        status: 'inactiva',
+      },
     };
-
-    this.services.unshift(service);
-    return this.cloneItem(service);
   }
 
-  updateService(id: string, body: Record<string, unknown>) {
-    const service = this.findById(this.services, id, 'Servicio');
+  async getServices() {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT
+          s.id,
+          s.name,
+          s.base_price,
+          s.duration_minutes,
+          s.is_active,
+          COALESCE(SUM(ssr.quantity_required * sup.current_unit_cost), 0) AS estimated_cost
+        FROM services s
+        LEFT JOIN service_supply_requirements ssr ON ssr.service_id = s.id
+        LEFT JOIN supplies sup ON sup.id = ssr.supply_id
+        GROUP BY s.id, s.name, s.base_price, s.duration_minutes, s.is_active
+        ORDER BY s.sort_order ASC, s.id ASC
+      `,
+    );
 
-    service.name = this.readOptionalString(body.name, service.name);
-    service.price = this.readOptionalNumber(body.price, service.price);
-    service.margin = this.readOptionalString(body.margin, service.margin);
-    service.duration = this.readOptionalString(body.duration, service.duration);
-
-    return this.cloneItem(service);
+    return rows.map((row) => this.mapService(row));
   }
 
-  deleteService(id: string) {
-    return this.removeById(this.services, id, 'Servicio');
+  async getServiceById(id: string) {
+    const serviceId = this.parseExternalIdentifier(id);
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `
+        SELECT
+          s.id,
+          s.name,
+          s.base_price,
+          s.duration_minutes,
+          s.is_active,
+          COALESCE(SUM(ssr.quantity_required * sup.current_unit_cost), 0) AS estimated_cost
+        FROM services s
+        LEFT JOIN service_supply_requirements ssr ON ssr.service_id = s.id
+        LEFT JOIN supplies sup ON sup.id = ssr.supply_id
+        WHERE s.id = ?
+        GROUP BY s.id, s.name, s.base_price, s.duration_minutes, s.is_active
+        LIMIT 1
+      `,
+      [serviceId],
+    );
+
+    const service = rows[0];
+    if (!service) {
+      throw new NotFoundException(`Servicio ${id} no existe.`);
+    }
+
+    return this.mapService(service);
   }
 
-  getLocations() {
-    return this.locations.map((item) => ({ ...item }));
+  async createService(body: Record<string, unknown>) {
+    const companyId = await this.resolveCompanyId(body.companyId);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `
+        INSERT INTO services (
+          company_id,
+          name,
+          description,
+          service_type,
+          base_price,
+          duration_minutes,
+          is_active,
+          sort_order
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `,
+      [
+        companyId,
+        this.readRequiredString(body.name, 'name'),
+        this.readOptionalNullableString(body.description),
+        this.readOptionalString(body.serviceType, 'other'),
+        this.readNumber(body.price ?? body.basePrice, 'price'),
+        this.readNumber(body.durationMinutes ?? this.parseDurationToMinutes(body.duration), 'duration'),
+        this.readBooleanAsTinyInt(body.isActive, 1),
+        this.readOptionalNumber(body.sortOrder, 0),
+      ],
+    );
+
+    return this.getServiceById(String(result.insertId));
   }
 
-  getLocationById(id: string) {
-    return this.cloneItem(this.findById(this.locations, id, 'Sede'));
+  async updateService(id: string, body: Record<string, unknown>) {
+    const serviceId = this.parseExternalIdentifier(id);
+    const updateParts: string[] = [];
+    const params: unknown[] = [];
+
+    if (body.name !== undefined) {
+      updateParts.push('name = ?');
+      params.push(this.readRequiredString(body.name, 'name'));
+    }
+    if (body.description !== undefined) {
+      updateParts.push('description = ?');
+      params.push(this.readOptionalNullableString(body.description));
+    }
+    if (body.serviceType !== undefined) {
+      updateParts.push('service_type = ?');
+      params.push(this.readOptionalString(body.serviceType, 'other'));
+    }
+    if (body.price !== undefined || body.basePrice !== undefined) {
+      updateParts.push('base_price = ?');
+      params.push(this.readNumber(body.price ?? body.basePrice, 'price'));
+    }
+    if (body.duration !== undefined || body.durationMinutes !== undefined) {
+      updateParts.push('duration_minutes = ?');
+      params.push(this.readNumber(body.durationMinutes ?? this.parseDurationToMinutes(body.duration), 'duration'));
+    }
+    if (body.isActive !== undefined) {
+      updateParts.push('is_active = ?');
+      params.push(this.readBooleanAsTinyInt(body.isActive, 1));
+    }
+
+    if (updateParts.length === 0) {
+      return this.getServiceById(String(serviceId));
+    }
+
+    params.push(serviceId);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `UPDATE services SET ${updateParts.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      params,
+    );
+
+    if (result.affectedRows === 0) {
+      throw new NotFoundException(`Servicio ${id} no existe.`);
+    }
+
+    return this.getServiceById(String(serviceId));
   }
 
-  createLocation(body: Record<string, unknown>) {
-    const location: LocationItem = {
-      id: this.nextIdentifier('SED', this.locations.map((item) => item.id), 1, 3),
-      name: this.readRequiredString(body.name, 'name'),
-      occupancy: this.readOptionalString(body.occupancy, '0%'),
-      capacity: this.readOptionalString(body.capacity, '0 de 0 bahias'),
-      note: this.readOptionalString(body.note, ''),
+  async deleteService(id: string) {
+    const serviceId = this.parseExternalIdentifier(id);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `
+        UPDATE services
+        SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `,
+      [serviceId],
+    );
+
+    if (result.affectedRows === 0) {
+      throw new NotFoundException(`Servicio ${id} no existe.`);
+    }
+
+    return {
+      deleted: true,
+      data: {
+        id: this.formatIdentifier('SER', serviceId, 3),
+        status: 'inactivo',
+      },
     };
-
-    this.locations.unshift(location);
-    return this.cloneItem(location);
   }
 
-  updateLocation(id: string, body: Record<string, unknown>) {
-    const location = this.findById(this.locations, id, 'Sede');
+  async getLocations() {
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      `
+        SELECT
+          l.id,
+          l.company_id,
+          l.name,
+          l.city,
+          l.address_line1,
+          l.is_active,
+          SUM(CASE WHEN DATE(b.scheduled_start) = CURDATE() THEN 1 ELSE 0 END) AS bookings_today,
+          SUM(CASE WHEN DATE(b.scheduled_start) = CURDATE() AND b.status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_today
+        FROM locations l
+        LEFT JOIN bookings b ON b.location_id = l.id
+        GROUP BY l.id, l.company_id, l.name, l.city, l.address_line1, l.is_active
+        ORDER BY l.id
+      `,
+    );
 
-    location.name = this.readOptionalString(body.name, location.name);
-    location.occupancy = this.readOptionalString(body.occupancy, location.occupancy);
-    location.capacity = this.readOptionalString(body.capacity, location.capacity);
-    location.note = this.readOptionalString(body.note, location.note);
+    const maxBookings = rows.reduce((currentMax, row) => {
+      return Math.max(currentMax, Number(row.bookings_today || 0));
+    }, 0);
 
-    return this.cloneItem(location);
+    return rows.map((row) => this.mapLocation(row, maxBookings));
   }
 
-  deleteLocation(id: string) {
-    return this.removeById(this.locations, id, 'Sede');
+  async getLocationById(id: string) {
+    const locationId = this.parseExternalIdentifier(id);
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `
+        SELECT
+          l.id,
+          l.company_id,
+          l.name,
+          l.city,
+          l.address_line1,
+          l.is_active,
+          SUM(CASE WHEN DATE(b.scheduled_start) = CURDATE() THEN 1 ELSE 0 END) AS bookings_today,
+          SUM(CASE WHEN DATE(b.scheduled_start) = CURDATE() AND b.status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress_today
+        FROM locations l
+        LEFT JOIN bookings b ON b.location_id = l.id
+        WHERE l.id = ?
+        GROUP BY l.id, l.company_id, l.name, l.city, l.address_line1, l.is_active
+        LIMIT 1
+      `,
+      [locationId],
+    );
+
+    const row = rows[0];
+    if (!row) {
+      throw new NotFoundException(`Sede ${id} no existe.`);
+    }
+
+    return this.mapLocation(row, Number(row.bookings_today || 0));
   }
 
-  private normalizeFilter(value?: string) {
+  async createLocation(body: Record<string, unknown>) {
+    const companyId = await this.resolveCompanyId(body.companyId);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `
+        INSERT INTO locations (
+          company_id,
+          name,
+          address_line1,
+          city,
+          is_active
+        )
+        VALUES (?, ?, ?, ?, ?)
+      `,
+      [
+        companyId,
+        this.readRequiredString(body.name, 'name'),
+        this.readOptionalNullableString(body.addressLine1),
+        this.readOptionalNullableString(body.city),
+        this.readBooleanAsTinyInt(body.isActive, 1),
+      ],
+    );
+
+    return this.getLocationById(String(result.insertId));
+  }
+
+  async updateLocation(id: string, body: Record<string, unknown>) {
+    const locationId = this.parseExternalIdentifier(id);
+    const updateParts: string[] = [];
+    const params: unknown[] = [];
+
+    if (body.name !== undefined) {
+      updateParts.push('name = ?');
+      params.push(this.readRequiredString(body.name, 'name'));
+    }
+    if (body.addressLine1 !== undefined) {
+      updateParts.push('address_line1 = ?');
+      params.push(this.readOptionalNullableString(body.addressLine1));
+    }
+    if (body.city !== undefined) {
+      updateParts.push('city = ?');
+      params.push(this.readOptionalNullableString(body.city));
+    }
+    if (body.isActive !== undefined) {
+      updateParts.push('is_active = ?');
+      params.push(this.readBooleanAsTinyInt(body.isActive, 1));
+    }
+
+    if (updateParts.length === 0) {
+      return this.getLocationById(String(locationId));
+    }
+
+    params.push(locationId);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `UPDATE locations SET ${updateParts.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      params,
+    );
+
+    if (result.affectedRows === 0) {
+      throw new NotFoundException(`Sede ${id} no existe.`);
+    }
+
+    return this.getLocationById(String(locationId));
+  }
+
+  async deleteLocation(id: string) {
+    const locationId = this.parseExternalIdentifier(id);
+    const [result] = await this.pool.execute<ResultSetHeader>(
+      `
+        UPDATE locations
+        SET is_active = 0, updated_at = CURRENT_TIMESTAMP
+        WHERE id = ?
+      `,
+      [locationId],
+    );
+
+    if (result.affectedRows === 0) {
+      throw new NotFoundException(`Sede ${id} no existe.`);
+    }
+
+    return {
+      deleted: true,
+      data: {
+        id: this.formatIdentifier('SED', locationId, 3),
+        status: 'inactiva',
+      },
+    };
+  }
+
+  private mapReservation(row: ReservationRow) {
+    return {
+      id: this.formatIdentifier('RES', row.id),
+      dbId: Number(row.id),
+      customer: row.customer_name,
+      vehicle: row.vehicle_name?.trim() || 'Sin vehiculo',
+      plate: row.plate_number || 'Sin placa',
+      location: row.location_name,
+      channel: this.mapSource(row.source),
+      status: this.mapStatus(row.status),
+      time: this.formatTime(row.scheduled_start),
+      duration: `${Math.max(Number(row.duration_minutes || 0), 0)} min`,
+      ticket: Number(row.total_amount || 0),
+      payment: this.mapPayment(row.payment_status),
+      staff: row.staff_names || 'Sin asignar',
+      service: row.service_names || 'Sin detalle',
+    };
+  }
+
+  private mapCustomer(row: RowDataPacket) {
+    const bookingCount = Number(row.booking_count || 0);
+    const completedCount = Number(row.completed_count || 0);
+    const noShowCount = Number(row.no_show_count || 0);
+    const isActive = Number(row.is_active || 0) === 1;
+
+    return {
+      id: this.formatIdentifier('CLI', row.id, 3),
+      dbId: Number(row.id),
+      name: String(row.full_name),
+      segment:
+        bookingCount >= 3 ? 'Frecuente' : bookingCount >= 1 ? 'Recurrente' : 'Nuevo',
+      lifetimeValue: Number(row.lifetime_value || 0),
+      nextReservation: this.formatUpcomingDate(row.next_reservation),
+      status:
+        !isActive
+          ? 'inactiva'
+          : noShowCount > 0
+            ? 'riesgo'
+            : completedCount >= 2
+              ? 'fidelizada'
+              : 'activa',
+      notes: [row.email ? String(row.email) : 'Sin email', row.phone ? String(row.phone) : 'Sin telefono'].join(' · '),
+    };
+  }
+
+  private mapService(row: RowDataPacket) {
+    const price = Number(row.base_price || 0);
+    const estimatedCost = Number(row.estimated_cost || 0);
+    const margin =
+      estimatedCost > 0 && price > 0
+        ? `${Math.round(((price - estimatedCost) / price) * 100)}%`
+        : 'N/D';
+
+    return {
+      id: this.formatIdentifier('SER', row.id, 3),
+      dbId: Number(row.id),
+      name: String(row.name),
+      price,
+      margin,
+      duration: `${Math.max(Number(row.duration_minutes || 0), 0)} min`,
+      isActive: Number(row.is_active || 0) === 1,
+    };
+  }
+
+  private mapLocation(row: RowDataPacket, maxBookings: number) {
+    const bookingsToday = Number(row.bookings_today || 0);
+    const inProgressToday = Number(row.in_progress_today || 0);
+    const occupancy = maxBookings > 0 ? `${Math.round((bookingsToday / maxBookings) * 100)}%` : '0%';
+    const city = row.city ? String(row.city) : 'Sin ciudad';
+
+    return {
+      id: this.formatIdentifier('SED', row.id, 3),
+      dbId: Number(row.id),
+      name: String(row.name),
+      occupancy,
+      capacity: `${bookingsToday} reservas hoy`,
+      note:
+        inProgressToday > 0
+          ? `${inProgressToday} servicios en curso · ${city}`
+          : `${city} · ${Number(row.is_active || 0) === 1 ? 'sede activa' : 'sede inactiva'}`,
+      city,
+    };
+  }
+
+  private buildWeeklyTrend(rows: RowDataPacket[]) {
+    const totals = new Map<string, number>();
+
+    for (const row of rows) {
+      totals.set(this.dateKey(row.day_key), Number(row.total_amount || 0));
+    }
+
+    const labels = ['Dom', 'Lun', 'Mar', 'Mie', 'Jue', 'Vie', 'Sab'];
+    const today = new Date();
+    const result: Array<{ label: string; value: number }> = [];
+
+    for (let offset = 6; offset >= 0; offset -= 1) {
+      const date = new Date(today);
+      date.setDate(today.getDate() - offset);
+      const key = this.dateKey(date);
+      result.push({
+        label: offset === 0 ? 'Hoy' : labels[date.getDay()],
+        value: totals.get(key) || 0,
+      });
+    }
+
+    return result;
+  }
+
+  private buildAlerts(metrics: {
+    pendingPayments: number;
+    activeNow: number;
+    completedToday: number;
+    noShows: number;
+  }) {
+    return [
+      `${metrics.pendingPayments} reservas tienen cobro pendiente o autorizado.`,
+      `${metrics.activeNow} servicios estan en curso ahora mismo.`,
+      metrics.noShows > 0
+        ? `${metrics.noShows} reservas quedaron en no show hoy.`
+        : `${metrics.completedToday} reservas se han completado hoy.`,
+    ];
+  }
+
+  private async resolveCompanyId(rawCompanyId: unknown) {
+    if (rawCompanyId !== undefined && rawCompanyId !== null) {
+      return this.readNumber(rawCompanyId, 'companyId');
+    }
+
+    const [rows] = await this.pool.query<RowDataPacket[]>(
+      'SELECT id FROM companies WHERE is_active = 1 ORDER BY id LIMIT 1',
+    );
+
+    if (!rows[0]) {
+      throw new NotFoundException('No hay empresas activas para asociar el registro.');
+    }
+
+    return Number(rows[0].id);
+  }
+
+  private async resolveCustomerId(body: Record<string, unknown>) {
+    if (body.customerId !== undefined && body.customerId !== null) {
+      return this.parseExternalIdentifier(String(body.customerId));
+    }
+
+    const customerName = this.readRequiredString(body.customer, 'customer');
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id FROM customers WHERE LOWER(full_name) = LOWER(?) LIMIT 1',
+      [customerName],
+    );
+
+    if (!rows[0]) {
+      throw new NotFoundException(`No existe un cliente llamado ${customerName}.`);
+    }
+
+    return Number(rows[0].id);
+  }
+
+  private async resolveLocation(body: Record<string, unknown>) {
+    if (body.locationId !== undefined && body.locationId !== null) {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        'SELECT id, company_id, name FROM locations WHERE id = ? LIMIT 1',
+        [this.parseExternalIdentifier(String(body.locationId))],
+      );
+
+      if (!rows[0]) {
+        throw new NotFoundException(`La sede ${String(body.locationId)} no existe.`);
+      }
+
+      return rows[0];
+    }
+
+    const locationName = this.readRequiredString(body.location, 'location');
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id, company_id, name FROM locations WHERE LOWER(name) = LOWER(?) LIMIT 1',
+      [locationName],
+    );
+
+    if (!rows[0]) {
+      throw new NotFoundException(`No existe una sede llamada ${locationName}.`);
+    }
+
+    return rows[0];
+  }
+
+  private async resolveService(body: Record<string, unknown>) {
+    if (body.serviceId !== undefined && body.serviceId !== null) {
+      const [rows] = await this.pool.execute<RowDataPacket[]>(
+        'SELECT id, name, base_price, duration_minutes FROM services WHERE id = ? LIMIT 1',
+        [this.parseExternalIdentifier(String(body.serviceId))],
+      );
+
+      if (!rows[0]) {
+        throw new NotFoundException(`El servicio ${String(body.serviceId)} no existe.`);
+      }
+
+      return rows[0];
+    }
+
+    const serviceName = this.readRequiredString(body.service, 'service');
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id, name, base_price, duration_minutes FROM services WHERE LOWER(name) = LOWER(?) LIMIT 1',
+      [serviceName],
+    );
+
+    if (!rows[0]) {
+      throw new NotFoundException(`No existe un servicio llamado ${serviceName}.`);
+    }
+
+    return rows[0];
+  }
+
+  private async resolveVehicleId(body: Record<string, unknown>, customerId: number) {
+    if (body.vehicleId !== undefined && body.vehicleId !== null) {
+      return this.parseExternalIdentifier(String(body.vehicleId));
+    }
+
+    if (body.plate === undefined || body.plate === null) {
+      return null;
+    }
+
+    const plate = this.readOptionalString(body.plate, '').toUpperCase();
+    if (!plate) {
+      return null;
+    }
+
+    const [rows] = await this.pool.execute<RowDataPacket[]>(
+      `
+        SELECT id
+        FROM customer_vehicles
+        WHERE customer_id = ?
+          AND UPPER(plate_number) = ?
+        LIMIT 1
+      `,
+      [customerId, plate],
+    );
+
+    return rows[0] ? Number(rows[0].id) : null;
+  }
+
+  private resolveScheduledStart(body: Record<string, unknown>) {
+    if (body.scheduledStart !== undefined && body.scheduledStart !== null) {
+      return this.readRequiredString(body.scheduledStart, 'scheduledStart');
+    }
+
+    const time = this.readRequiredString(body.time, 'time');
+    const today = new Date();
+    const datePart = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(
+      today.getDate(),
+    ).padStart(2, '0')}`;
+    return `${datePart} ${time}:00`;
+  }
+
+  private async assignStaffIfProvided(bookingId: number, rawStaff: unknown, replaceExisting = false) {
+    if (rawStaff === undefined || rawStaff === null) {
+      return;
+    }
+
+    const staffName = this.readOptionalString(rawStaff, '');
+    if (!staffName || staffName === 'Por asignar' || staffName === 'Sin asignar') {
+      return;
+    }
+
+    const [staffRows] = await this.pool.execute<RowDataPacket[]>(
+      'SELECT id FROM staff_users WHERE LOWER(full_name) = LOWER(?) LIMIT 1',
+      [staffName],
+    );
+
+    if (!staffRows[0]) {
+      return;
+    }
+
+    if (replaceExisting) {
+      await this.pool.execute('DELETE FROM booking_staff WHERE booking_id = ?', [bookingId]);
+    }
+
+    await this.pool.execute(
+      `
+        INSERT INTO booking_staff (booking_id, staff_id, role_in_booking, commission_amount)
+        VALUES (?, ?, 'lead', 0)
+      `,
+      [bookingId, Number(staffRows[0].id)],
+    );
+  }
+
+  private normalizeStatusFilter(value?: string) {
     if (!value || value === 'todas') {
       return '';
     }
 
-    return value;
-  }
-
-  private cloneItem<T extends object>(item: T): T {
-    return { ...item };
-  }
-
-  private findById<T extends { id: string }>(collection: T[], id: string, label: string): T {
-    const item = collection.find((entry) => entry.id === id);
-
-    if (!item) {
-      throw new NotFoundException(`${label} ${id} no existe.`);
-    }
-
-    return item;
-  }
-
-  private removeById<T extends { id: string }>(collection: T[], id: string, label: string) {
-    const index = collection.findIndex((item) => item.id === id);
-
-    if (index === -1) {
-      throw new NotFoundException(`${label} ${id} no existe.`);
-    }
-
-    const [removed] = collection.splice(index, 1);
-    return {
-      deleted: true,
-      data: { ...removed },
+    const normalized = value.trim().toLowerCase();
+    const map: Record<string, string> = {
+      pendiente: 'pending',
+      pending: 'pending',
+      confirmada: 'confirmed',
+      confirmado: 'confirmed',
+      confirmed: 'confirmed',
+      'en proceso': 'in_progress',
+      in_progress: 'in_progress',
+      completada: 'completed',
+      completed: 'completed',
+      cancelada: 'cancelled',
+      cancelled: 'cancelled',
+      'no show': 'no_show',
+      no_show: 'no_show',
     };
+
+    return map[normalized] || normalized;
+  }
+
+  private normalizeSource(value: string) {
+    const normalized = value.trim().toLowerCase();
+    const map: Record<string, string> = {
+      'app movil': 'mobile_app',
+      mobile_app: 'mobile_app',
+      'web admin': 'web_console',
+      web_console: 'web_console',
+      telefono: 'phone',
+      phone: 'phone',
+      recepcion: 'walk_in',
+      walk_in: 'walk_in',
+      whatsapp: 'phone',
+    };
+
+    return map[normalized] || 'web_console';
+  }
+
+  private normalizePaymentForWrite(value: string) {
+    if (!value) {
+      return '';
+    }
+
+    const normalized = value.trim().toLowerCase();
+    const map: Record<string, string> = {
+      pagado: 'captured',
+      captured: 'captured',
+      pendiente: 'pending',
+      pending: 'pending',
+      autorizado: 'authorized',
+      authorized: 'authorized',
+      fallido: 'failed',
+      failed: 'failed',
+      reembolsado: 'refunded',
+      refunded: 'refunded',
+      facturar: 'authorized',
+      'sin cobro': 'failed',
+      'sin pago': '',
+    };
+
+    return map[normalized] ?? '';
+  }
+
+  private mapSource(value: string | null) {
+    const normalized = (value || '').toLowerCase();
+    const map: Record<string, string> = {
+      mobile_app: 'App movil',
+      web_console: 'Web admin',
+      phone: 'Telefono',
+      walk_in: 'Recepcion',
+    };
+
+    return map[normalized] || this.toTitleCase(normalized.replaceAll('_', ' '));
+  }
+
+  private mapStatus(value: string | null) {
+    const normalized = (value || '').toLowerCase();
+    const map: Record<string, string> = {
+      pending: 'pendiente',
+      confirmed: 'confirmada',
+      in_progress: 'en proceso',
+      completed: 'completada',
+      cancelled: 'cancelada',
+      no_show: 'no show',
+    };
+
+    return map[normalized] || normalized;
+  }
+
+  private mapPayment(value: string | null) {
+    const normalized = (value || '').toLowerCase();
+    const map: Record<string, string> = {
+      pending: 'Pendiente',
+      authorized: 'Autorizado',
+      captured: 'Pagado',
+      refunded: 'Reembolsado',
+      failed: 'Fallido',
+      'sin pago': 'Sin pago',
+    };
+
+    return map[normalized] || 'Sin pago';
+  }
+
+  private formatStaffRole(value: string) {
+    const map: Record<string, string> = {
+      owner: 'Propietario',
+      manager: 'Gerencia operativa',
+      washer: 'Lavador',
+      reception: 'Recepcion',
+      other: 'Otro',
+    };
+
+    return map[value] || this.toTitleCase(value);
+  }
+
+  private formatIdentifier(prefix: string, rawId: unknown, digits = 4) {
+    return `${prefix}-${String(rawId).padStart(digits, '0')}`;
+  }
+
+  private parseExternalIdentifier(value: string) {
+    const trimmed = value.trim();
+
+    if (/^\d+$/.test(trimmed)) {
+      return Number(trimmed);
+    }
+
+    const match = trimmed.match(/(\d+)$/);
+    if (!match) {
+      throw new BadRequestException(`No se pudo interpretar el identificador ${value}.`);
+    }
+
+    return Number(match[1]);
+  }
+
+  private formatTime(value: string | Date) {
+    const date = new Date(value);
+    return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  }
+
+  private formatUpcomingDate(value: unknown) {
+    if (!value) {
+      return 'Sin agendar';
+    }
+
+    const date = new Date(value as string | Date);
+    const now = new Date();
+    const isSameDay =
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate();
+
+    const tomorrow = new Date(now);
+    tomorrow.setDate(now.getDate() + 1);
+    const isTomorrow =
+      date.getFullYear() === tomorrow.getFullYear() &&
+      date.getMonth() === tomorrow.getMonth() &&
+      date.getDate() === tomorrow.getDate();
+
+    const time = this.formatTime(date);
+    if (isSameDay) {
+      return `Hoy ${time}`;
+    }
+    if (isTomorrow) {
+      return `Manana ${time}`;
+    }
+
+    return `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')} ${time}`;
+  }
+
+  private pickColor(label: string) {
+    const normalized = label.toLowerCase();
+    if (normalized.includes('pagado') || normalized.includes('complet')) {
+      return '#2f7065';
+    }
+    if (normalized.includes('pendiente') || normalized.includes('app')) {
+      return '#c65a2f';
+    }
+    if (normalized.includes('autorizado') || normalized.includes('confirm')) {
+      return '#d69732';
+    }
+    if (normalized.includes('show') || normalized.includes('fall')) {
+      return '#b94b4b';
+    }
+
+    return '#17313b';
+  }
+
+  private toTitleCase(value: string) {
+    return value
+      .split(' ')
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join(' ');
+  }
+
+  private dateKey(value: unknown) {
+    const date = new Date(value as string | Date);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+      date.getDate(),
+    ).padStart(2, '0')}`;
+  }
+
+  private addMinutes(dateTime: string, minutes: number) {
+    const date = new Date(dateTime.replace(' ', 'T'));
+    date.setMinutes(date.getMinutes() + minutes);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+      date.getDate(),
+    ).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(
+      date.getMinutes(),
+    ).padStart(2, '0')}:00`;
+  }
+
+  private parseDurationToMinutes(value: unknown) {
+    if (typeof value === 'number') {
+      return value;
+    }
+
+    if (typeof value === 'string') {
+      const match = value.match(/(\d+)/);
+      if (match) {
+        return Number(match[1]);
+      }
+    }
+
+    return 0;
+  }
+
+  private resolveActiveFlag(body: Record<string, unknown>) {
+    if (body.isActive !== undefined) {
+      return this.readBooleanAsTinyInt(body.isActive, 1);
+    }
+
+    const status = this.readOptionalString(body.status, 'activa').toLowerCase();
+    return status === 'inactiva' ? 0 : 1;
   }
 
   private readRequiredString(value: unknown, field: string) {
@@ -352,6 +1653,19 @@ export class MockStoreService {
     return trimmed === '' ? fallback : trimmed;
   }
 
+  private readOptionalNullableString(value: unknown) {
+    if (value === undefined || value === null) {
+      return null;
+    }
+
+    if (typeof value !== 'string') {
+      throw new BadRequestException('Se esperaba un valor de texto.');
+    }
+
+    const trimmed = value.trim();
+    return trimmed === '' ? null : trimmed;
+  }
+
   private readNumber(value: unknown, field: string) {
     if (typeof value !== 'number' || Number.isNaN(value)) {
       throw new BadRequestException(`El campo ${field} debe ser numerico.`);
@@ -372,14 +1686,23 @@ export class MockStoreService {
     return value;
   }
 
-  private nextIdentifier(prefix: string, identifiers: string[], startAt: number, digits = 4) {
-    const max = identifiers.reduce((currentMax, identifier) => {
-      const [, rawNumber = '0'] = identifier.split('-');
-      const parsed = Number(rawNumber);
-      return Number.isNaN(parsed) ? currentMax : Math.max(currentMax, parsed);
-    }, startAt - 1);
+  private readBooleanAsTinyInt(value: unknown, fallback: number) {
+    if (value === undefined || value === null) {
+      return fallback;
+    }
 
-    const nextValue = String(max + 1).padStart(digits, '0');
-    return `${prefix}-${nextValue}`;
+    if (typeof value === 'boolean') {
+      return value ? 1 : 0;
+    }
+
+    if (typeof value === 'number') {
+      return value === 0 ? 0 : 1;
+    }
+
+    if (typeof value === 'string') {
+      return ['1', 'true', 'si', 'yes', 'activa', 'activo'].includes(value.trim().toLowerCase()) ? 1 : 0;
+    }
+
+    throw new BadRequestException('No se pudo interpretar el valor booleano.');
   }
 }

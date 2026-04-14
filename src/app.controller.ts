@@ -1,9 +1,13 @@
 import { Controller, Get } from '@nestjs/common';
 import { AppService } from './app.service';
+import { MockStoreService } from './store/mock-store.service';
 
 @Controller()
 export class AppController {
-  constructor(private readonly appService: AppService) {}
+  constructor(
+    private readonly appService: AppService,
+    private readonly mockStoreService: MockStoreService,
+  ) {}
 
   @Get()
   getRoot() {
@@ -12,7 +16,7 @@ export class AppController {
 
   @Get('health')
   getHealth() {
-    return this.appService.getHealth();
+    return this.mockStoreService.getHealth();
   }
 
   @Get('api/ping')

@@ -12,16 +12,19 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.AppController = void 0;
 const common_1 = require("@nestjs/common");
 const app_service_1 = require("./app.service");
+const mock_store_service_1 = require("./store/mock-store.service");
 let AppController = class AppController {
     appService;
-    constructor(appService) {
+    mockStoreService;
+    constructor(appService, mockStoreService) {
         this.appService = appService;
+        this.mockStoreService = mockStoreService;
     }
     getRoot() {
         return this.appService.getRoot();
     }
     getHealth() {
-        return this.appService.getHealth();
+        return this.mockStoreService.getHealth();
     }
     getPing() {
         return this.appService.getPing();
@@ -48,6 +51,7 @@ __decorate([
 ], AppController.prototype, "getPing", null);
 exports.AppController = AppController = __decorate([
     (0, common_1.Controller)(),
-    __metadata("design:paramtypes", [app_service_1.AppService])
+    __metadata("design:paramtypes", [app_service_1.AppService,
+        mock_store_service_1.MockStoreService])
 ], AppController);
 //# sourceMappingURL=app.controller.js.map

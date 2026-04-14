@@ -3,13 +3,9 @@ export declare class AppService {
         name: string;
         version: string;
         status: string;
+        source: string;
         description: string;
         endpoints: string[];
-    };
-    getHealth(): {
-        ok: boolean;
-        service: string;
-        timestamp: string;
     };
     getPing(): {
         pong: boolean;

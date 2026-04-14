@@ -3,20 +3,49 @@ export declare class ServicesController {
     private readonly mockStoreService;
     constructor(mockStoreService: MockStoreService);
     getServices(): {
-        data: {
+        data: Promise<{
             id: string;
+            dbId: number;
             name: string;
             price: number;
             margin: string;
             duration: string;
-        }[];
-        total: number;
+            isActive: boolean;
+        }[]>;
+        total: any;
     };
-    getService(id: string): import("../store/mock-data").ServiceItem;
-    createService(body: Record<string, unknown>): import("../store/mock-data").ServiceItem;
-    updateService(id: string, body: Record<string, unknown>): import("../store/mock-data").ServiceItem;
-    removeService(id: string): {
+    getService(id: string): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        price: number;
+        margin: string;
+        duration: string;
+        isActive: boolean;
+    }>;
+    createService(body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        price: number;
+        margin: string;
+        duration: string;
+        isActive: boolean;
+    }>;
+    updateService(id: string, body: Record<string, unknown>): Promise<{
+        id: string;
+        dbId: number;
+        name: string;
+        price: number;
+        margin: string;
+        duration: string;
+        isActive: boolean;
+    }>;
+    removeService(id: string): Promise<{
         deleted: boolean;
-        data: import("../store/mock-data").ServiceItem;
-    };
+        data: {
+            id: string;
+            status: string;
+        };
+    }>;
 }
