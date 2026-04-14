@@ -20,21 +20,21 @@ let LocationsController = class LocationsController {
     constructor(mockStoreService) {
         this.mockStoreService = mockStoreService;
     }
-    getLocations() {
-        const data = this.mockStoreService.getLocations();
+    async getLocations() {
+        const data = await this.mockStoreService.getLocations();
         return { data, total: data.length };
     }
-    getLocation(id) {
-        return this.mockStoreService.getLocationById(id);
+    async getLocation(id) {
+        return await this.mockStoreService.getLocationById(id);
     }
-    createLocation(body) {
-        return this.mockStoreService.createLocation(body);
+    async createLocation(body) {
+        return await this.mockStoreService.createLocation(body);
     }
-    updateLocation(id, body) {
-        return this.mockStoreService.updateLocation(id, body);
+    async updateLocation(id, body) {
+        return await this.mockStoreService.updateLocation(id, body);
     }
-    removeLocation(id) {
-        return this.mockStoreService.deleteLocation(id);
+    async removeLocation(id) {
+        return await this.mockStoreService.deleteLocation(id);
     }
 };
 exports.LocationsController = LocationsController;
@@ -42,21 +42,21 @@ __decorate([
     (0, common_1.Get)(),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], LocationsController.prototype, "getLocations", null);
 __decorate([
     (0, common_1.Get)(':id'),
     __param(0, (0, common_1.Param)('id')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], LocationsController.prototype, "getLocation", null);
 __decorate([
     (0, common_1.Post)(),
     __param(0, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], LocationsController.prototype, "createLocation", null);
 __decorate([
     (0, common_1.Patch)(':id'),
@@ -64,14 +64,14 @@ __decorate([
     __param(1, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String, Object]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], LocationsController.prototype, "updateLocation", null);
 __decorate([
     (0, common_1.Delete)(':id'),
     __param(0, (0, common_1.Param)('id')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], LocationsController.prototype, "removeLocation", null);
 exports.LocationsController = LocationsController = __decorate([
     (0, common_1.Controller)('api/locations'),

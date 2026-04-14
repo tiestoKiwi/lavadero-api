@@ -12,6 +12,8 @@ interface ReservationFilters {
   search?: string;
 }
 
+type SqlValue = string | number | null;
+
 interface ReservationRow extends RowDataPacket {
   id: number;
   customer_name: string;
@@ -294,7 +296,7 @@ export class MockStoreService {
   }
 
   async getReservations(filters: ReservationFilters) {
-    const params: unknown[] = [];
+    const params: SqlValue[] = [];
     const conditions: string[] = [];
     const normalizedStatus = this.normalizeStatusFilter(filters.status);
 
@@ -548,7 +550,7 @@ export class MockStoreService {
   async updateReservation(id: string, body: Record<string, unknown>) {
     const bookingId = this.parseExternalIdentifier(id);
     const updateParts: string[] = [];
-    const params: unknown[] = [];
+    const params: SqlValue[] = [];
 
     if (body.status !== undefined) {
       updateParts.push('status = ?');
@@ -748,7 +750,7 @@ export class MockStoreService {
   async updateCustomer(id: string, body: Record<string, unknown>) {
     const customerId = this.parseExternalIdentifier(id);
     const updateParts: string[] = [];
-    const params: unknown[] = [];
+    const params: SqlValue[] = [];
 
     if (body.name !== undefined || body.fullName !== undefined) {
       updateParts.push('full_name = ?');
@@ -896,7 +898,7 @@ export class MockStoreService {
   async updateService(id: string, body: Record<string, unknown>) {
     const serviceId = this.parseExternalIdentifier(id);
     const updateParts: string[] = [];
-    const params: unknown[] = [];
+    const params: SqlValue[] = [];
 
     if (body.name !== undefined) {
       updateParts.push('name = ?');
@@ -1048,7 +1050,7 @@ export class MockStoreService {
   async updateLocation(id: string, body: Record<string, unknown>) {
     const locationId = this.parseExternalIdentifier(id);
     const updateParts: string[] = [];
-    const params: unknown[] = [];
+    const params: SqlValue[] = [];
 
     if (body.name !== undefined) {
       updateParts.push('name = ?');

@@ -2,8 +2,8 @@ import { MockStoreService } from '../store/mock-store.service';
 export declare class AdminController {
     private readonly mockStoreService;
     constructor(mockStoreService: MockStoreService);
-    getDemoAccounts(): {
-        data: Promise<{
+    getDemoAccounts(): Promise<{
+        data: {
             id: string;
             name: string;
             role: string;
@@ -11,9 +11,9 @@ export declare class AdminController {
             password: string;
             location: string | null;
             company: string | null;
-        }[]>;
-        total: any;
-    };
+        }[];
+        total: number;
+    }>;
     login(body: Record<string, unknown>): Promise<{
         mode: string;
         token: string;

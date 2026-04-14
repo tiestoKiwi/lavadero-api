@@ -6,13 +6,13 @@ export class AdminController {
   constructor(private readonly mockStoreService: MockStoreService) {}
 
   @Get('demo-accounts')
-  getDemoAccounts() {
-    const data = this.mockStoreService.getDemoAccounts();
+  async getDemoAccounts() {
+    const data = await this.mockStoreService.getDemoAccounts();
     return { data, total: data.length };
   }
 
   @Post('login')
-  login(@Body() body: Record<string, unknown>) {
-    return this.mockStoreService.login(body);
+  async login(@Body() body: Record<string, unknown>) {
+    return await this.mockStoreService.login(body);
   }
 }

@@ -2,8 +2,8 @@ import { MockStoreService } from '../store/mock-store.service';
 export declare class LocationsController {
     private readonly mockStoreService;
     constructor(mockStoreService: MockStoreService);
-    getLocations(): {
-        data: Promise<{
+    getLocations(): Promise<{
+        data: {
             id: string;
             dbId: number;
             name: string;
@@ -11,9 +11,9 @@ export declare class LocationsController {
             capacity: string;
             note: string;
             city: string;
-        }[]>;
-        total: any;
-    };
+        }[];
+        total: number;
+    }>;
     getLocation(id: string): Promise<{
         id: string;
         dbId: number;

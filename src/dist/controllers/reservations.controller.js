@@ -20,23 +20,23 @@ let ReservationsController = class ReservationsController {
     constructor(mockStoreService) {
         this.mockStoreService = mockStoreService;
     }
-    getFilters() {
-        return this.mockStoreService.getReservationFilters();
+    async getFilters() {
+        return await this.mockStoreService.getReservationFilters();
     }
-    getReservations(status, location, search) {
-        return this.mockStoreService.getReservations({ status, location, search });
+    async getReservations(status, location, search) {
+        return await this.mockStoreService.getReservations({ status, location, search });
     }
-    getReservation(id) {
-        return this.mockStoreService.getReservationById(id);
+    async getReservation(id) {
+        return await this.mockStoreService.getReservationById(id);
     }
-    createReservation(body) {
-        return this.mockStoreService.createReservation(body);
+    async createReservation(body) {
+        return await this.mockStoreService.createReservation(body);
     }
-    updateReservation(id, body) {
-        return this.mockStoreService.updateReservation(id, body);
+    async updateReservation(id, body) {
+        return await this.mockStoreService.updateReservation(id, body);
     }
-    removeReservation(id) {
-        return this.mockStoreService.deleteReservation(id);
+    async removeReservation(id) {
+        return await this.mockStoreService.deleteReservation(id);
     }
 };
 exports.ReservationsController = ReservationsController;
@@ -44,7 +44,7 @@ __decorate([
     (0, common_1.Get)('meta/filters'),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], ReservationsController.prototype, "getFilters", null);
 __decorate([
     (0, common_1.Get)(),
@@ -53,21 +53,21 @@ __decorate([
     __param(2, (0, common_1.Query)('search')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String, String, String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], ReservationsController.prototype, "getReservations", null);
 __decorate([
     (0, common_1.Get)(':id'),
     __param(0, (0, common_1.Param)('id')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], ReservationsController.prototype, "getReservation", null);
 __decorate([
     (0, common_1.Post)(),
     __param(0, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], ReservationsController.prototype, "createReservation", null);
 __decorate([
     (0, common_1.Patch)(':id'),
@@ -75,14 +75,14 @@ __decorate([
     __param(1, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String, Object]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], ReservationsController.prototype, "updateReservation", null);
 __decorate([
     (0, common_1.Delete)(':id'),
     __param(0, (0, common_1.Param)('id')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], ReservationsController.prototype, "removeReservation", null);
 exports.ReservationsController = ReservationsController = __decorate([
     (0, common_1.Controller)('api/reservations'),

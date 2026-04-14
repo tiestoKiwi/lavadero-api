@@ -20,12 +20,12 @@ let AdminController = class AdminController {
     constructor(mockStoreService) {
         this.mockStoreService = mockStoreService;
     }
-    getDemoAccounts() {
-        const data = this.mockStoreService.getDemoAccounts();
+    async getDemoAccounts() {
+        const data = await this.mockStoreService.getDemoAccounts();
         return { data, total: data.length };
     }
-    login(body) {
-        return this.mockStoreService.login(body);
+    async login(body) {
+        return await this.mockStoreService.login(body);
     }
 };
 exports.AdminController = AdminController;
@@ -33,14 +33,14 @@ __decorate([
     (0, common_1.Get)('demo-accounts'),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], AdminController.prototype, "getDemoAccounts", null);
 __decorate([
     (0, common_1.Post)('login'),
     __param(0, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], AdminController.prototype, "login", null);
 exports.AdminController = AdminController = __decorate([
     (0, common_1.Controller)('api/admin'),

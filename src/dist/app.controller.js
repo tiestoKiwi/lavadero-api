@@ -23,8 +23,8 @@ let AppController = class AppController {
     getRoot() {
         return this.appService.getRoot();
     }
-    getHealth() {
-        return this.mockStoreService.getHealth();
+    async getHealth() {
+        return await this.mockStoreService.getHealth();
     }
     getPing() {
         return this.appService.getPing();
@@ -41,7 +41,7 @@ __decorate([
     (0, common_1.Get)('health'),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], AppController.prototype, "getHealth", null);
 __decorate([
     (0, common_1.Get)('api/ping'),

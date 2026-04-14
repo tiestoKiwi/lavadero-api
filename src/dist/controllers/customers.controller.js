@@ -20,21 +20,21 @@ let CustomersController = class CustomersController {
     constructor(mockStoreService) {
         this.mockStoreService = mockStoreService;
     }
-    getCustomers() {
-        const data = this.mockStoreService.getCustomers();
+    async getCustomers() {
+        const data = await this.mockStoreService.getCustomers();
         return { data, total: data.length };
     }
-    getCustomer(id) {
-        return this.mockStoreService.getCustomerById(id);
+    async getCustomer(id) {
+        return await this.mockStoreService.getCustomerById(id);
     }
-    createCustomer(body) {
-        return this.mockStoreService.createCustomer(body);
+    async createCustomer(body) {
+        return await this.mockStoreService.createCustomer(body);
     }
-    updateCustomer(id, body) {
-        return this.mockStoreService.updateCustomer(id, body);
+    async updateCustomer(id, body) {
+        return await this.mockStoreService.updateCustomer(id, body);
     }
-    removeCustomer(id) {
-        return this.mockStoreService.deleteCustomer(id);
+    async removeCustomer(id) {
+        return await this.mockStoreService.deleteCustomer(id);
     }
 };
 exports.CustomersController = CustomersController;
@@ -42,21 +42,21 @@ __decorate([
     (0, common_1.Get)(),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], CustomersController.prototype, "getCustomers", null);
 __decorate([
     (0, common_1.Get)(':id'),
     __param(0, (0, common_1.Param)('id')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], CustomersController.prototype, "getCustomer", null);
 __decorate([
     (0, common_1.Post)(),
     __param(0, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], CustomersController.prototype, "createCustomer", null);
 __decorate([
     (0, common_1.Patch)(':id'),
@@ -64,14 +64,14 @@ __decorate([
     __param(1, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String, Object]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], CustomersController.prototype, "updateCustomer", null);
 __decorate([
     (0, common_1.Delete)(':id'),
     __param(0, (0, common_1.Param)('id')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], CustomersController.prototype, "removeCustomer", null);
 exports.CustomersController = CustomersController = __decorate([
     (0, common_1.Controller)('api/customers'),

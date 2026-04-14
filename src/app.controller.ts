@@ -15,8 +15,8 @@ export class AppController {
   }
 
   @Get('health')
-  getHealth() {
-    return this.mockStoreService.getHealth();
+  async getHealth() {
+    return await this.mockStoreService.getHealth();
   }
 
   @Get('api/ping')

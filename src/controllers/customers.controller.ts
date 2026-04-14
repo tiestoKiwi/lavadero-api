@@ -6,28 +6,28 @@ export class CustomersController {
   constructor(private readonly mockStoreService: MockStoreService) {}
 
   @Get()
-  getCustomers() {
-    const data = this.mockStoreService.getCustomers();
+  async getCustomers() {
+    const data = await this.mockStoreService.getCustomers();
     return { data, total: data.length };
   }
 
   @Get(':id')
-  getCustomer(@Param('id') id: string) {
-    return this.mockStoreService.getCustomerById(id);
+  async getCustomer(@Param('id') id: string) {
+    return await this.mockStoreService.getCustomerById(id);
   }
 
   @Post()
-  createCustomer(@Body() body: Record<string, unknown>) {
-    return this.mockStoreService.createCustomer(body);
+  async createCustomer(@Body() body: Record<string, unknown>) {
+    return await this.mockStoreService.createCustomer(body);
   }
 
   @Patch(':id')
-  updateCustomer(@Param('id') id: string, @Body() body: Record<string, unknown>) {
-    return this.mockStoreService.updateCustomer(id, body);
+  async updateCustomer(@Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return await this.mockStoreService.updateCustomer(id, body);
   }
 
   @Delete(':id')
-  removeCustomer(@Param('id') id: string) {
-    return this.mockStoreService.deleteCustomer(id);
+  async removeCustomer(@Param('id') id: string) {
+    return await this.mockStoreService.deleteCustomer(id);
   }
 }

@@ -17,8 +17,8 @@ let DashboardController = class DashboardController {
     constructor(mockStoreService) {
         this.mockStoreService = mockStoreService;
     }
-    getDashboard() {
-        return this.mockStoreService.getDashboard();
+    async getDashboard() {
+        return await this.mockStoreService.getDashboard();
     }
 };
 exports.DashboardController = DashboardController;
@@ -26,7 +26,7 @@ __decorate([
     (0, common_1.Get)(),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", []),
-    __metadata("design:returntype", void 0)
+    __metadata("design:returntype", Promise)
 ], DashboardController.prototype, "getDashboard", null);
 exports.DashboardController = DashboardController = __decorate([
     (0, common_1.Controller)('api/dashboard'),

@@ -6,28 +6,28 @@ export class LocationsController {
   constructor(private readonly mockStoreService: MockStoreService) {}
 
   @Get()
-  getLocations() {
-    const data = this.mockStoreService.getLocations();
+  async getLocations() {
+    const data = await this.mockStoreService.getLocations();
     return { data, total: data.length };
   }
 
   @Get(':id')
-  getLocation(@Param('id') id: string) {
-    return this.mockStoreService.getLocationById(id);
+  async getLocation(@Param('id') id: string) {
+    return await this.mockStoreService.getLocationById(id);
   }
 
   @Post()
-  createLocation(@Body() body: Record<string, unknown>) {
-    return this.mockStoreService.createLocation(body);
+  async createLocation(@Body() body: Record<string, unknown>) {
+    return await this.mockStoreService.createLocation(body);
   }
 
   @Patch(':id')
-  updateLocation(@Param('id') id: string, @Body() body: Record<string, unknown>) {
-    return this.mockStoreService.updateLocation(id, body);
+  async updateLocation(@Param('id') id: string, @Body() body: Record<string, unknown>) {
+    return await this.mockStoreService.updateLocation(id, body);
   }
 
   @Delete(':id')
-  removeLocation(@Param('id') id: string) {
-    return this.mockStoreService.deleteLocation(id);
+  async removeLocation(@Param('id') id: string) {
+    return await this.mockStoreService.deleteLocation(id);
   }
 }

@@ -6,7 +6,7 @@ export class DashboardController {
   constructor(private readonly mockStoreService: MockStoreService) {}
 
   @Get()
-  getDashboard() {
-    return this.mockStoreService.getDashboard();
+  async getDashboard() {
+    return await this.mockStoreService.getDashboard();
   }
 }
